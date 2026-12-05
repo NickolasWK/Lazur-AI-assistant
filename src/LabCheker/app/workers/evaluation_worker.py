@@ -7,6 +7,7 @@ from sqlalchemy import select, update
 
 from app.database.session import async_session
 from app.models.evaluation import Evaluation
+from app.models.evaluation_result import EvaluationResult
 from app.llm.ollama_client import evaluate_code
 
 
@@ -42,11 +43,37 @@ def create_feedback(result: dict) -> str:
     return "\n".join(lines)
 
 
+async def save_evaluation_result(
+    session,
+    evaluation: Evaluation,
+    result_json: str | None = None,
+    feedback: str | None = None,
+    error_message: str | None = None
+):
+    """Сохраняет результат в отдельную таблицу."""
+
+    evaluation_result = await session.scalar(
+        select(EvaluationResult).where(
+            EvaluationResult.evaluation_id == evaluation.id
+        )
+    )
+
+    if evaluation_result is None:
+        evaluation_result = EvaluationResult(
+            evaluation_id=evaluation.id
+        )
+        session.add(evaluation_result)
+
+    evaluation_result.result_json = result_json
+    evaluation_result.feedback_markdown = feedback
+    evaluation_result.error_message = error_message
+
+
 async def process_evaluation(evaluation_id: int):
     """Обрабатывает одну задачу."""
 
     try:
-        # Получаем данные задачи из базы
+        # Получаем данные задачи
         async with async_session() as session:
             evaluation = await session.get(
                 Evaluation,
@@ -65,16 +92,25 @@ async def process_evaluation(evaluation_id: int):
             source_code=source_code
         )
 
-        # Проверяем базовую структуру ответа
+        # Проверяем структуру ответа
         if not isinstance(result.get("criteria"), list):
-            raise ValueError("Invalid LLM response: criteria must be a list")
+            raise ValueError(
+                "Invalid LLM response: criteria must be a list"
+            )
 
         if not isinstance(result.get("summary"), str):
-            raise ValueError("Invalid LLM response: summary must be a string")
+            raise ValueError(
+                "Invalid LLM response: summary must be a string"
+            )
 
         feedback = create_feedback(result)
 
-        # Сохраняем результат
+        result_json = json.dumps(
+            result,
+            ensure_ascii=False
+        )
+
+        # Сохраняем результат в отдельную таблицу
         async with async_session() as session:
             evaluation = await session.get(
                 Evaluation,
@@ -82,16 +118,26 @@ async def process_evaluation(evaluation_id: int):
             )
 
             if evaluation is not None:
-                evaluation.result_json = json.dumps(
-                    result,
-                    ensure_ascii=False
+                await save_evaluation_result(
+                    session=session,
+                    evaluation=evaluation,
+                    result_json=result_json,
+                    feedback=feedback
                 )
+
+                # Временно сохраняем старые поля
+                # для совместимости с существующим API
+                evaluation.result_json = result_json
                 evaluation.feedback_markdown = feedback
+                evaluation.error_message = None
                 evaluation.status = "completed"
 
                 await session.commit()
 
-        logger.info("Evaluation %s completed", evaluation_id)
+        logger.info(
+            "Evaluation %s completed",
+            evaluation_id
+        )
 
     except Exception as error:
         logger.exception(
@@ -106,8 +152,14 @@ async def process_evaluation(evaluation_id: int):
             )
 
             if evaluation is not None:
-                evaluation.status = "failed"
+                await save_evaluation_result(
+                    session=session,
+                    evaluation=evaluation,
+                    error_message=str(error)
+                )
+
                 evaluation.error_message = str(error)
+                evaluation.status = "failed"
 
                 await session.commit()
 
