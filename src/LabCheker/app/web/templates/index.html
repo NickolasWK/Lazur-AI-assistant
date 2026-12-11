@@ -5,6 +5,13 @@
 {% if error %}<div class="error" role="alert">{{ error }}</div>{% endif %}
 <form action="/submit" method="post" enctype="multipart/form-data">
     <section class="card">
+      <label for="assignment">Задание</label>
+      <select id="assignment" name="assignment" required>
+        <option value="">Выберите задание</option>
+        {% for lab in labs %}
+        <option value="{{ lab.catalog_id }}"{% if lab.catalog_id == selected_lab %} selected{% endif %}>{{ lab.title }}</option>
+        {% endfor %}
+      </select>
       <label for="code">Код работы <span>C# / текст</span></label>
       <p class="hint" id="code-hint">Вставьте код или выберите файл под полем.</p>
       <textarea id="code" name="source_code" aria-describedby="code-hint" maxlength="131072" spellcheck="false">{{ code }}</textarea>

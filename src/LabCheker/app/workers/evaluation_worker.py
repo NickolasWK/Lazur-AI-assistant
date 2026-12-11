@@ -8,7 +8,10 @@ from sqlalchemy import select, update
 from app.database.session import async_session
 from app.models.evaluation import Evaluation
 from app.models.evaluation_result import EvaluationResult
-from app.llm.ollama_client import evaluate_code
+from app.llm.ollama_client import OllamaError, evaluate_code
+from app.models.lab import Lab
+from app.models.student_work import StudentWork
+from app.services.catalog import catalog_criterion_titles
 
 
 logging.basicConfig(level=logging.INFO)
@@ -69,6 +72,22 @@ async def save_evaluation_result(
     evaluation_result.error_message = error_message
 
 
+def apply_catalog_titles(result: dict, titles: dict[str, str]) -> None:
+    items = {}
+    for item in result["criteria"]:
+        code = item["criterion"].split(".", 1)[0].strip()
+        if code not in titles or code in items:
+            break
+        items[code] = item
+    else:
+        if items.keys() == titles.keys():
+            result["criteria"] = [
+                {**items[code], "criterion": title} for code, title in titles.items()
+            ]
+            return
+    raise OllamaError("Модель вернула неполный или некорректный список критериев. Повторите отправку.")
+
+
 async def process_evaluation(evaluation_id: int):
     """Обрабатывает одну задачу."""
 
@@ -84,7 +103,11 @@ async def process_evaluation(evaluation_id: int):
                 return
 
             criteria = evaluation.criteria_markdown
-            source_code = evaluation.source_code
+            work = None
+            if evaluation.student_work_id is not None:
+                work = await session.get(StudentWork, evaluation.student_work_id)
+            source_code = work.source_code if work else evaluation.source_code
+            lab = await session.get(Lab, work.lab_id) if work else None
 
         # Отправляем код в Ollama
         result = await evaluate_code(
@@ -102,6 +125,10 @@ async def process_evaluation(evaluation_id: int):
             raise ValueError(
                 "Invalid LLM response: summary must be a string"
             )
+
+        if lab is not None and lab.catalog_id:
+            titles = catalog_criterion_titles(criteria)
+            apply_catalog_titles(result, titles)
 
         feedback = create_feedback(result)
 
@@ -140,6 +167,7 @@ async def process_evaluation(evaluation_id: int):
         )
 
     except Exception as error:
+        message = str(error) if isinstance(error, OllamaError) else "Не удалось обработать работу."
         logger.exception(
             "Evaluation %s failed",
             evaluation_id
@@ -155,10 +183,10 @@ async def process_evaluation(evaluation_id: int):
                 await save_evaluation_result(
                     session=session,
                     evaluation=evaluation,
-                    error_message=str(error)
+                    error_message=message
                 )
 
-                evaluation.error_message = str(error)
+                evaluation.error_message = message
                 evaluation.status = "failed"
 
                 await session.commit()

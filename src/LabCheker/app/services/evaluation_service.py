@@ -13,31 +13,25 @@ from app.schemas.evaluation import EvaluationCreate
 
 async def create_evaluation(
     session: AsyncSession,
-    data: EvaluationCreate
+    data: EvaluationCreate,
+    *,
+    lab: Lab | None = None,
 ) -> Evaluation:
-
-    # Находим лабораторную работу или создаём демонстрационную
-    result = await session.execute(
-        select(Lab).order_by(Lab.id).limit(1)
-    )
-    lab = result.scalar_one_or_none()
-
+    # Старые клиенты API передают свои критерии.
     if lab is None:
-        lab = Lab(
-            title="Лабораторная работа",
-            description="Лабораторная работа для проверки кода студентов"
+        lab = await session.scalar(
+            select(Lab).where(Lab.catalog_id.is_(None)).order_by(Lab.id).limit(1)
         )
-        session.add(lab)
-        await session.flush()
-
-    # Сохраняем критерии проверки
-    criterion = Criterion(
-        lab_id=lab.id,
-        title="Критерии проверки",
-        description=data.criteria_markdown,
-        position=1
-    )
-    session.add(criterion)
+        if lab is None:
+            lab = Lab(title="Лабораторная работа")
+            session.add(lab)
+            await session.flush()
+        session.add(Criterion(
+            lab_id=lab.id,
+            title="Критерии проверки",
+            description=data.criteria_markdown,
+            position=1,
+        ))
 
     # Сохраняем исходный код студента
     student_work = StudentWork(
