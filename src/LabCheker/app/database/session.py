@@ -1,4 +1,7 @@
 
+import os
+from pathlib import Path
+
 from sqlalchemy import event
 
 from sqlalchemy.ext.asyncio import (
@@ -9,7 +12,9 @@ from sqlalchemy.ext.asyncio import (
 from sqlalchemy.orm import DeclarativeBase
 
 
-DATABASE_URL = "sqlite+aiosqlite:///./labchecker.db"
+DEFAULT_DB_PATH = Path(__file__).resolve().parents[2] / "labchecker.db"
+DB_PATH = Path(os.getenv("LAZUR_DB_PATH", str(DEFAULT_DB_PATH))).resolve()
+DATABASE_URL = f"sqlite+aiosqlite:///{DB_PATH.as_posix()}"
 
 
 class Base(DeclarativeBase):
@@ -73,4 +78,12 @@ async def init_db():
             CREATE INDEX IF NOT EXISTS
             ix_evaluations_student_work_id
             ON evaluations(student_work_id)
+        """)
+
+        lab_columns = await connection.exec_driver_sql("PRAGMA table_info(labs)")
+        if "catalog_id" not in {row[1] for row in lab_columns}:
+            await connection.exec_driver_sql("ALTER TABLE labs ADD COLUMN catalog_id VARCHAR(100)")
+        await connection.exec_driver_sql("""
+            CREATE UNIQUE INDEX IF NOT EXISTS ix_labs_catalog_id
+            ON labs(catalog_id)
         """)

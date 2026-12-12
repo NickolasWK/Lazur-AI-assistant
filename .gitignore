@@ -217,5 +217,7 @@ __marimo__/
 # Streamlit
 .streamlit/secrets.toml
 
-# Local frontend database
-src/LabCheker/skeleton/data/
+# SQLite sidecar files
+*.db-shm
+*.db-wal
+*.db-journal
