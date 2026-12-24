@@ -36,5 +36,3 @@ python -m venv .venv
    docker compose --profile ollama up -d --build
    ```
    Остановка: `docker compose down` (добавьте `--profile ollama`, если запускали с контейнером Ollama). Данные сохраняются в томах `lazur_data` и `ollama_models`.
-
-Подробные инструкции по локальному запуску, проверке работоспособности и тестированию многопользовательского ввода в двух браузерах см. в [docs/LOCAL_LAUNCH_AND_TESTING.md](docs/LOCAL_LAUNCH_AND_TESTING.md).
