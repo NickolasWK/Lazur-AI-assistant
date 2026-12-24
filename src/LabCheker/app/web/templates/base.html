@@ -4,12 +4,22 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}Lazur · Проверка работы{% endblock %}</title>
-  <link rel="stylesheet" href="{{ url_for('static', path='/style.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', path='/style.css') }}?v=2">
   {% block head %}{% endblock %}
 </head>
 <body>
-  <header><a class="brand" href="/">lazur<span> / учебный ассистент</span></a></header>
+  <header>
+    <a class="brand" href="/">lazur<span> / учебный ассистент</span></a>
+    <nav class="header-nav" aria-label="Навигация">
+      <a href="/">Новая проверка</a>
+      <a href="/docs">API</a>
+    </nav>
+  </header>
   <main>{% block content %}{% endblock %}</main>
-  <footer><a href="/docs">Документация API</a></footer>
+  <footer>
+    <span>Локальная проверка лабораторных работ</span>
+    <a href="/docs">Документация API</a>
+  </footer>
+  {% block scripts %}{% endblock %}
 </body>
 </html>

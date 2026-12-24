@@ -3,7 +3,7 @@ from datetime import datetime
 from sqlalchemy import String, Text, ForeignKey, DateTime
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from app.database.session import Base
+from app.database.session import Base, utc_now
 
 
 class StudentWork(Base):
@@ -24,7 +24,7 @@ class StudentWork(Base):
     source_code: Mapped[str] = mapped_column(Text, nullable=False)
 
     submitted_at: Mapped[datetime] = mapped_column(
-        DateTime, default=datetime.utcnow
+        DateTime, default=utc_now
     )
 
     lab = relationship("Lab", back_populates="student_works")

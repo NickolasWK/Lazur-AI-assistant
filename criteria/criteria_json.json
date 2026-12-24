@@ -23,6 +23,15 @@
       "id": "manipulator",
       "title": "Лабораторная работа «Манипулятор»",
       "source_file": "Лабораторная работа 1.docx",
+      "context": [
+        "Углы shoulder, elbow, wrist уже задаются в радианах — переводить их из градусов в радианы не нужно (умножение на Math.PI / 180 является ошибкой).",
+        "Корректные формулы углов: elbowAngle = shoulder + elbow - Math.PI; wristAngle = elbowAngle + wrist - Math.PI (эквивалентно shoulder + elbow + wrist - 2 * Math.PI).",
+        "Координаты вычисляются накопительно: elbowPos = (UpperArm * Math.Cos(shoulder), UpperArm * Math.Sin(shoulder)); wristPos = elbowPos + (Forearm * Math.Cos(elbowAngle), Forearm * Math.Sin(elbowAngle)); palmEndPos = wristPos + (Palm * Math.Cos(wristAngle), Palm * Math.Sin(wristAngle)). Координата X использует Math.Cos, координата Y — Math.Sin.",
+        "Avalonia.Point принимает double, поэтому допустимы как double-координаты, так и явное приведение к (float).",
+        "Вынесение расчёта во вспомогательный метод (например, GetOffset), цикл for по массивам длин и углов, либо накопление координат x += ...; y += ...; являются допустимыми эквивалентными реализациями.",
+        "Ошибки или опечатки оцениваются строго по затронутым критериям, без каскадных отказов: например, опечатка в имени переменной в одной строке или ошибка в тесте не отменяет выполнение других критериев, корректно реализованных в коде."
+      ],
+      "reference_solution": "using System;\nusing Point = Avalonia.Point;\nusing NUnit.Framework;\n\nnamespace Manipulation;\n\npublic static class AnglesToCoordinatesTask\n{\n    public static Point[] GetJointPositions(double shoulder, double elbow, double wrist)\n    {\n        var elbowPos = new Point(\n            Manipulator.UpperArm * Math.Cos(shoulder),\n            Manipulator.UpperArm * Math.Sin(shoulder));\n        var elbowAngle = shoulder + elbow - Math.PI;\n        var wristPos = elbowPos + new Point(\n            Manipulator.Forearm * Math.Cos(elbowAngle),\n            Manipulator.Forearm * Math.Sin(elbowAngle));\n        var wristAngle = elbowAngle + wrist - Math.PI;\n        var palmEndPos = wristPos + new Point(\n            Manipulator.Palm * Math.Cos(wristAngle),\n            Manipulator.Palm * Math.Sin(wristAngle));\n        return new[] { elbowPos, wristPos, palmEndPos };\n    }\n}\n\n[TestFixture]\npublic class AnglesToCoordinatesTask_Tests\n{\n    [TestCase(Math.PI / 2, Math.PI / 2, Math.PI, Manipulator.Forearm + Manipulator.Palm, Manipulator.UpperArm)]\n    [TestCase(Math.PI / 2, Math.PI / 2, Math.PI / 2, Manipulator.Forearm, Manipulator.UpperArm - Manipulator.Palm)]\n    [TestCase(Math.PI / 2, 3 * Math.PI / 2, 3 * Math.PI / 2, -Manipulator.Forearm, Manipulator.UpperArm - Manipulator.Palm)]\n    [TestCase(Math.PI / 2, Math.PI, 3 * Math.PI, 0, Manipulator.Forearm + Manipulator.UpperArm + Manipulator.Palm)]\n    public void TestGetJointPositions(double shoulder, double elbow, double wrist, double palmEndX, double palmEndY)\n    {\n        var joints = AnglesToCoordinatesTask.GetJointPositions(shoulder, elbow, wrist);\n        Assert.AreEqual(Manipulator.UpperArm, GetDistance(joints[0], new Point(0, 0)), 1e-4);\n        Assert.AreEqual(Manipulator.Forearm, GetDistance(joints[1], joints[0]), 1e-4);\n        Assert.AreEqual(Manipulator.Palm, GetDistance(joints[2], joints[1]), 1e-4);\n        Assert.AreEqual(palmEndX, joints[2].X, 1e-5);\n        Assert.AreEqual(palmEndY, joints[2].Y, 1e-5);\n    }\n\n    private float GetDistance(Point a, Point b)\n    {\n        return (float)Math.Sqrt(Math.Pow(a.X - b.X, 2) + Math.Pow(a.Y - b.Y, 2));\n    }\n}",
       "criteria": [
         {
           "id": "M01",
@@ -86,6 +95,14 @@
       "id": "earth_and_digger",
       "title": "Практика «Земля и Диггер»",
       "source_file": "Лабораторная работа 2.docx",
+      "context": [
+        "В C# реализация интерфейса записывается через двоеточие: class Terrain : ICreature и class Player : ICreature. Допустимы expression-bodied методы (=>).",
+        "Контракт движка для D07: метод DeadInConflict(ICreature conflictedObject) возвращает true, если ДАННЫЙ объект погибает при столкновении. Поэтому Terrain.DeadInConflict возвращает true, а Player.DeadInConflict возвращает false. Этого полностью достаточно для выполнения D07 (дополнительных проверок типа объекта внутри DeadInConflict не требуется).",
+        "Допустимые индексы карты: 0 <= x < Game.MapWidth и 0 <= y < Game.MapHeight (строго <). Эквивалентные проверки для шага 1: вверх (y > 0 или y - 1 >= 0), вниз (y < Game.MapHeight - 1 или y + 1 < Game.MapHeight или Game.MapHeight > y + 1), влево (x > 0 или x - 1 >= 0), вправо (x < Game.MapWidth - 1 или x + 1 < Game.MapWidth или Game.MapWidth > x + 1). Проверки y < Game.MapHeight, x < Game.MapWidth, y + 1 <= Game.MapHeight, x + 1 <= Game.MapWidth являются ошибкой выхода за границу (нарушение D06).",
+        "Система координат и шаг: Key.Up соответствует DeltaY = -1, Key.Down — DeltaY = 1, Key.Left — DeltaX = -1, Key.Right — DeltaX = 1. Шаг перемещения строго равен 1 (шаг ±2 нарушает D05, D06 и D08).",
+        "Альтернативные эквивалентные реализации допустимы: switch, последовательные if, тернарный оператор ?:, Dictionary<Key, (int dx, int dy)>, вспомогательный метод CanMove."
+      ],
+      "reference_solution": "using Avalonia.Input;\nusing Digger.Architecture;\n\nnamespace Digger\n{\n    class Terrain : ICreature\n    {\n        public string GetImageFileName() => \"Terrain.png\";\n        public int GetDrawingPriority() => 1;\n        public bool DeadInConflict(ICreature conflictedObject) => true;\n        public CreatureCommand Act(int x, int y) => new CreatureCommand();\n    }\n\n    class Player : ICreature\n    {\n        public string GetImageFileName() => \"Digger.png\";\n        public int GetDrawingPriority() => 0;\n        public bool DeadInConflict(ICreature conflictedObject) => false;\n\n        public CreatureCommand Act(int x, int y)\n        {\n            var command = new CreatureCommand();\n            switch (Game.KeyPressed)\n            {\n                case Key.Up:\n                    if (y > 0) command.DeltaY = -1;\n                    break;\n                case Key.Down:\n                    if (y < Game.MapHeight - 1) command.DeltaY = 1;\n                    break;\n                case Key.Left:\n                    if (x > 0) command.DeltaX = -1;\n                    break;\n                case Key.Right:\n                    if (x < Game.MapWidth - 1) command.DeltaX = 1;\n                    break;\n            }\n            return command;\n        }\n    }\n}",
       "criteria": [
         {
           "id": "D01",
@@ -149,6 +166,17 @@
       "id": "benchmark",
       "title": "Практика «Benchmark»",
       "source_file": "Лабораторная работа 3.docx",
+      "context": [
+        "В C# реализация интерфейса записывается через двоеточие: class Benchmark : IBenchmark, class StringBuilderTask : ITask, class StringConstructorTask : ITask.",
+        "Для B02 прогрев task.Run() должен вызываться до GC.Collect() и до начала замера времени (напрямую или внутри вспомогательного метода подготовки, например PrepareTask — оба варианта корректны).",
+        "Для B03 вызовы GC.Collect() и GC.WaitForPendingFinalizers() должны выполняться перед запуском таймера (не после Stop()).",
+        "Для B04 требуется высокоточный таймер Stopwatch (допустимы и Stopwatch.StartNew(), и new Stopwatch() с Start()). Использование DateTime.Now не удовлетворяет B04.",
+        "Для B05 цикл должен выполнять task.Run() ровно repetitionCount раз (допустимы эквивалентные циклы for и while; repetitionCount - 1 является ошибкой).",
+        "Для B06 возвращается stopwatch.Elapsed.TotalMilliseconds / repetitionCount (возврат общего времени без деления является ошибкой).",
+        "Вынесение подготовки и вычисления среднего во вспомогательные методы (например, PrepareTask, CalculateAverageTime) и указание ёмкости new StringBuilder(10000) допустимы.",
+        "Для B08 в Assert.Less(constructorTime, builderTime) первым аргументом должно быть время конструктора строки, вторым — StringBuilder."
+      ],
+      "reference_solution": "using System;\nusing System.Diagnostics;\nusing System.Text;\nusing NUnit.Framework;\n\npublic class Benchmark : IBenchmark\n{\n    public double MeasureDurationInMs(ITask task, int repetitionCount)\n    {\n        task.Run();\n        GC.Collect();\n        GC.WaitForPendingFinalizers();\n        var stopwatch = Stopwatch.StartNew();\n        for (int i = 0; i < repetitionCount; i++)\n            task.Run();\n        stopwatch.Stop();\n        return stopwatch.Elapsed.TotalMilliseconds / repetitionCount;\n    }\n}\n\npublic class StringBuilderTask : ITask\n{\n    public void Run()\n    {\n        var builder = new StringBuilder();\n        for (int i = 0; i < 10000; i++)\n            builder.Append('a');\n        var result = builder.ToString();\n    }\n}\n\npublic class StringConstructorTask : ITask\n{\n    public void Run()\n    {\n        var result = new string('a', 10000);\n    }\n}\n\n[TestFixture]\npublic class BenchmarkTests\n{\n    [Test]\n    public void StringConstructorFasterThanStringBuilder()\n    {\n        var benchmark = new Benchmark();\n        int repetitions = 10000;\n        double builderTime = benchmark.MeasureDurationInMs(new StringBuilderTask(), repetitions);\n        double constructorTime = benchmark.MeasureDurationInMs(new StringConstructorTask(), repetitions);\n        Assert.Less(constructorTime, builderTime);\n    }\n}",
       "criteria": [
         {
           "id": "B01",

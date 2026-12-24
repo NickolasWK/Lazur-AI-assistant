@@ -1,0 +1,85 @@
+name: lazur
+
+services:
+  lazur:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: lazur-app
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${LAZUR_PORT:-8000}:8000"
+    environment:
+      LAZUR_DB_PATH: /data/labchecker.db
+      LAZUR_OLLAMA_URL: ${LAZUR_OLLAMA_URL:-http://host.docker.internal:11434/api/chat}
+      LAZUR_OLLAMA_MODEL: ${LAZUR_OLLAMA_MODEL:-gemma4:e4b}
+      LAZUR_OLLAMA_TIMEOUT: ${LAZUR_OLLAMA_TIMEOUT:-300}
+      LAZUR_OLLAMA_NUM_CTX: ${LAZUR_OLLAMA_NUM_CTX:-}
+      LAZUR_OLLAMA_TRUST_ENV: ${LAZUR_OLLAMA_TRUST_ENV:-0}
+      LAZUR_MAX_QUEUE_SIZE: ${LAZUR_MAX_QUEUE_SIZE:-200}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - lazur_data:/data
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - lazur_net
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  ollama:
+    image: ollama/ollama:latest
+    container_name: lazur-ollama
+    profiles: ["ollama"]
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${OLLAMA_PORT:-11434}:11434"
+    volumes:
+      - ollama_models:/root/.ollama
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    networks:
+      - lazur_net
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    # Раскомментируйте на хосте с NVIDIA Container Toolkit для ускорения GPU:
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: all
+    #           capabilities: [gpu]
+
+  ollama-pull:
+    image: ollama/ollama:latest
+    container_name: lazur-ollama-pull
+    profiles: ["ollama"]
+    depends_on:
+      ollama:
+        condition: service_healthy
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+    entrypoint: ["/bin/sh", "-c", "ollama pull ${LAZUR_OLLAMA_MODEL:-gemma4:e4b}"]
+    restart: "no"
+    networks:
+      - lazur_net
+
+volumes:
+  lazur_data:
+  ollama_models:
+
+networks:
+  lazur_net:
+    driver: bridge

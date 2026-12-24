@@ -217,7 +217,11 @@ __marimo__/
 # Streamlit
 .streamlit/secrets.toml
 
-# SQLite sidecar files
+# SQLite databases and sidecar files
+*.db
 *.db-shm
 *.db-wal
 *.db-journal
+
+# IDE
+.idea/

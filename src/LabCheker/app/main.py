@@ -5,7 +5,7 @@ from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import update
 
-from app.api.routes import router as api_router
+from app.api.routes import labs_router, router as api_router
 from app.database.session import async_session, engine, init_db
 from app.models.evaluation import Evaluation
 from app.services.catalog import sync_catalog
@@ -30,11 +30,20 @@ async def lifespan(app: FastAPI):
         worker_task.cancel()
         with suppress(asyncio.CancelledError):
             await worker_task
+        with suppress(Exception):
+            async with async_session() as session:
+                await session.execute(
+                    update(Evaluation)
+                    .where(Evaluation.status == "processing")
+                    .values(status="pending")
+                )
+                await session.commit()
         await engine.dispose()
 
 
 app = FastAPI(title="Lazur", version="1.0.0", lifespan=lifespan)
 app.include_router(api_router)
+app.include_router(labs_router)
 app.include_router(web_router)
 app.mount("/static", StaticFiles(directory=ROOT / "static"), name="static")
 
