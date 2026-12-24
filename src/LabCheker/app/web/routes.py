@@ -7,30 +7,39 @@ from fastapi.templating import Jinja2Templates
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database.session import get_session
-from app.schemas.evaluation import EvaluationCreate
+from app.schemas.evaluation import EvaluationCreate, MAX_CODE_BYTES
 from app.services.catalog import get_lab_criteria, list_labs
-from app.services.evaluation_service import create_evaluation, get_evaluation, get_evaluation_result
+from app.services.evaluation_service import (
+    QueueFullError,
+    create_evaluation,
+    get_evaluation,
+    get_evaluation_lab,
+    get_evaluation_result,
+    get_queue_position,
+)
 
 
 ROOT = Path(__file__).resolve().parent
-MAX_CODE = 128 * 1024
+MAX_CODE = MAX_CODE_BYTES
 router = APIRouter(include_in_schema=False)
 templates = Jinja2Templates(directory=ROOT / "templates")
 Session = Annotated[AsyncSession, Depends(get_session)]
 
 
-def form_page(request, labs, code="", selected_lab="", error=None):
+def form_page(request, labs, code="", selected_lab="", error=None, status_code=None):
     return templates.TemplateResponse(
         request=request,
         name="index.html",
         context={"labs": labs, "code": code, "selected_lab": selected_lab, "error": error},
-        status_code=422 if error else 200,
+        status_code=status_code if status_code is not None else (422 if error else 200),
     )
 
 
 @router.get("/", response_class=HTMLResponse)
-async def index(request: Request, session: Session):
-    return form_page(request, await list_labs(session))
+async def index(request: Request, session: Session, assignment: str = ""):
+    labs = await list_labs(session)
+    selected_lab = assignment if any(lab.catalog_id == assignment for lab in labs) else ""
+    return form_page(request, labs, selected_lab=selected_lab)
 
 
 async def read_source_file(file: UploadFile) -> str:
@@ -73,11 +82,14 @@ async def submit(
         return form_page(request, labs, source_code, assignment, str(error))
 
     criteria = await get_lab_criteria(session, lab)
-    evaluation = await create_evaluation(
-        session,
-        EvaluationCreate(criteria_markdown=criteria, source_code=source_code),
-        lab=lab,
-    )
+    try:
+        evaluation = await create_evaluation(
+            session,
+            EvaluationCreate(criteria_markdown=criteria, source_code=source_code),
+            lab=lab,
+        )
+    except QueueFullError as error:
+        return form_page(request, labs, source_code, assignment, str(error), status_code=429)
     return RedirectResponse(f"/evaluations/{evaluation.id}", status_code=303)
 
 
@@ -87,8 +99,15 @@ async def result_page(request: Request, evaluation_id: int, session: Session):
     if evaluation is None:
         raise HTTPException(status_code=404, detail="Работа не найдена")
     result = await get_evaluation_result(session, evaluation_id)
+    queue_position = await get_queue_position(session, evaluation)
+    lab = await get_evaluation_lab(session, evaluation)
     return templates.TemplateResponse(
         request=request,
         name="result.html",
-        context={"evaluation": evaluation, "result": result},
+        context={
+            "evaluation": evaluation,
+            "result": result,
+            "queue_position": queue_position,
+            "lab": lab,
+        },
     )

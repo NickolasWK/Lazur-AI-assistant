@@ -1,24 +1,275 @@
 {% extends "base.html" %}
 {% block content %}
 <h1>Проверка работы</h1>
-<p class="intro">Вставьте код или загрузите файл работы.</p>
-{% if error %}<div class="error" role="alert">{{ error }}</div>{% endif %}
-<form action="/submit" method="post" enctype="multipart/form-data">
-    <section class="card">
-      <label for="assignment">Задание</label>
-      <select id="assignment" name="assignment" required>
-        <option value="">Выберите задание</option>
-        {% for lab in labs %}
-        <option value="{{ lab.catalog_id }}"{% if lab.catalog_id == selected_lab %} selected{% endif %}>{{ lab.title }}</option>
-        {% endfor %}
-      </select>
-      <label for="code">Код работы <span>C# / текст</span></label>
-      <p class="hint" id="code-hint">Вставьте код или выберите файл под полем.</p>
-      <textarea id="code" name="source_code" aria-describedby="code-hint" maxlength="131072" spellcheck="false">{{ code }}</textarea>
-      <label class="file-label" for="source-file">Загрузить файл .cs или .txt · UTF-8 · до 128 КБ</label>
+<p class="intro">Выберите задание и вставьте весь код в поле или загрузите один файл.</p>
+
+{% if error %}
+<div class="error" role="alert">{{ error }}</div>
+{% endif %}
+<div id="client-error" class="error" role="alert" hidden></div>
+
+<form id="submit-form" action="/submit" method="post" enctype="multipart/form-data">
+  <section class="card">
+    <label for="assignment">Задание</label>
+    <select id="assignment" name="assignment" required>
+      <option value="">Выберите задание</option>
+      {% for lab in labs %}
+      <option value="{{ lab.catalog_id }}"{% if lab.catalog_id == selected_lab %} selected{% endif %}>{{ lab.title }}</option>
+      {% endfor %}
+    </select>
+
+    <div class="field-header">
+      <label for="code">Код работы</label>
+      <span class="field-meta">C# / текст · UTF-8</span>
+    </div>
+    <p class="hint" id="code-hint">Вставьте код решения целиком или загрузите один файл ниже.</p>
+    <textarea id="code" name="source_code" aria-describedby="code-hint code-size" spellcheck="false" placeholder="using System;&#10;// Вставьте исходный код работы...">{{ code }}</textarea>
+    <div class="code-footer">
+      <span id="code-size" class="size-counter">0 / 128 КБ</span>
+      <span id="code-override-note" class="override-note" hidden>Сейчас выбран файл — при отправке сервер использует его содержимое.</span>
+    </div>
+
+    <div id="file-dropzone" class="file-dropzone">
+      <label class="file-label" for="source-file">Загрузить один файл (.cs или .txt · UTF-8 · до 128 КБ)</label>
       <input id="source-file" type="file" name="source_file" accept=".cs,.txt" aria-describedby="file-hint">
-      <p class="hint" id="file-hint">Если выбран файл, сервер отправит его содержимое вместо текста в поле.</p>
-    </section>
-  <div class="submit-row"><button type="submit">Отправить работу</button></div>
+      <p class="hint" id="file-hint">Если выбран файл, сервер отправит его содержимое вместо текста в поле. Можно перетащить файл сюда.</p>
+      <div id="selected-file-bar" class="file-chip" hidden>
+        <span id="selected-file-info"></span>
+        <button id="clear-file-btn" type="button" class="button-inline">Убрать файл</button>
+      </div>
+    </div>
+  </section>
+
+  <div class="submit-row">
+    <button id="submit-btn" type="submit">Отправить работу</button>
+  </div>
 </form>
+
+<section id="recent-checks" class="card recent-card" hidden>
+  <div class="recent-header">
+    <h2>Недавние проверки в этом браузере</h2>
+    <button id="clear-recent-btn" type="button" class="button-inline">Очистить список</button>
+  </div>
+  <ul id="recent-list" class="recent-list"></ul>
+</section>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  const MAX_BYTES = 128 * 1024;
+  const ALLOWED_EXT = [".cs", ".txt"];
+  const STORAGE_KEY = "lazur_recent_evaluations";
+  const STATUS_LABELS = {
+    pending: "В очереди",
+    processing: "Обрабатывается",
+    completed: "Готово",
+    failed: "Ошибка"
+  };
+
+  const form = document.getElementById("submit-form");
+  const assignmentSelect = document.getElementById("assignment");
+  const codeArea = document.getElementById("code");
+  const sizeEl = document.getElementById("code-size");
+  const overrideNote = document.getElementById("code-override-note");
+  const fileInput = document.getElementById("source-file");
+  const dropzone = document.getElementById("file-dropzone");
+  const fileBar = document.getElementById("selected-file-bar");
+  const fileInfo = document.getElementById("selected-file-info");
+  const clearFileBtn = document.getElementById("clear-file-btn");
+  const clientError = document.getElementById("client-error");
+  const submitBtn = document.getElementById("submit-btn");
+
+  const encoder = typeof TextEncoder !== "undefined" ? new TextEncoder() : null;
+
+  function utf8Length(text) {
+    if (encoder) return encoder.encode(text).length;
+    return unescape(encodeURIComponent(text)).length;
+  }
+
+  function formatSize(bytes) {
+    if (bytes < 1024) return bytes + " Б";
+    return (bytes / 1024).toFixed(1).replace(".0", "") + " КБ";
+  }
+
+  function showError(message) {
+    if (!message) {
+      clientError.hidden = true;
+      clientError.textContent = "";
+      return;
+    }
+    clientError.textContent = message;
+    clientError.hidden = false;
+  }
+
+  function updateByteCounter() {
+    const bytes = utf8Length(codeArea.value);
+    sizeEl.textContent = formatSize(bytes) + " / 128 КБ";
+    const over = bytes > MAX_BYTES;
+    sizeEl.classList.toggle("size-counter--over", over);
+    return over;
+  }
+
+  function validateFile(file) {
+    if (!file) return "";
+    const name = (file.name || "").toLowerCase();
+    const validExt = ALLOWED_EXT.some(function (ext) { return name.endsWith(ext); });
+    if (!validExt) return "Выберите файл .cs или .txt.";
+    if (file.size === 0) return "Выбранный файл пуст.";
+    if (file.size > MAX_BYTES) return "Размер файла не должен превышать 128 КБ.";
+    return "";
+  }
+
+  function updateFileState() {
+    const file = fileInput.files && fileInput.files[0];
+    if (!file) {
+      fileBar.hidden = true;
+      fileInfo.textContent = "";
+      overrideNote.hidden = true;
+      codeArea.classList.remove("textarea--dimmed");
+      showError("");
+      return "";
+    }
+    fileInfo.textContent = file.name + " · " + formatSize(file.size);
+    fileBar.hidden = false;
+    overrideNote.hidden = false;
+    codeArea.classList.add("textarea--dimmed");
+    const err = validateFile(file);
+    showError(err);
+    return err;
+  }
+
+  codeArea.addEventListener("input", function () {
+    const over = updateByteCounter();
+    if (!fileInput.files || !fileInput.files[0]) {
+      showError(over ? "Размер кода не должен превышать 128 КБ в UTF-8." : "");
+    }
+  });
+
+  fileInput.addEventListener("change", updateFileState);
+
+  clearFileBtn.addEventListener("click", function () {
+    fileInput.value = "";
+    updateFileState();
+    const over = updateByteCounter();
+    if (over) showError("Размер кода не должен превышать 128 КБ в UTF-8.");
+  });
+
+  dropzone.addEventListener("dragover", function (event) {
+    event.preventDefault();
+    dropzone.classList.add("file-dropzone--active");
+  });
+
+  dropzone.addEventListener("dragleave", function () {
+    dropzone.classList.remove("file-dropzone--active");
+  });
+
+  dropzone.addEventListener("drop", function (event) {
+    event.preventDefault();
+    dropzone.classList.remove("file-dropzone--active");
+    const files = event.dataTransfer && event.dataTransfer.files;
+    if (!files || !files.length) return;
+    if (files.length > 1) {
+      showError("Загрузите один файл (.cs или .txt) или вставьте весь код в текстовое поле.");
+      return;
+    }
+    try {
+      const transfer = new DataTransfer();
+      transfer.items.add(files[0]);
+      fileInput.files = transfer.files;
+      updateFileState();
+    } catch (_) {
+      showError("Не удалось прикрепить файл перетаскиванием — выберите его через кнопку выше.");
+    }
+  });
+
+  form.addEventListener("submit", function (event) {
+    const file = fileInput.files && fileInput.files[0];
+    if (file) {
+      const fileError = validateFile(file);
+      if (fileError) {
+        event.preventDefault();
+        showError(fileError);
+        return;
+      }
+    } else {
+      if (!codeArea.value.trim()) {
+        event.preventDefault();
+        showError("Добавьте код работы или выберите файл.");
+        codeArea.focus();
+        return;
+      }
+      if (utf8Length(codeArea.value) > MAX_BYTES) {
+        event.preventDefault();
+        showError("Размер кода не должен превышать 128 КБ в UTF-8.");
+        codeArea.focus();
+        return;
+      }
+    }
+    if (!assignmentSelect.value) {
+      event.preventDefault();
+      showError("Выберите задание из списка.");
+      assignmentSelect.focus();
+      return;
+    }
+    showError("");
+    submitBtn.disabled = true;
+    submitBtn.textContent = "Отправка…";
+  });
+
+  window.addEventListener("pageshow", function () {
+    submitBtn.disabled = false;
+    submitBtn.textContent = "Отправить работу";
+    updateByteCounter();
+    updateFileState();
+  });
+
+  function renderRecent() {
+    const section = document.getElementById("recent-checks");
+    const list = document.getElementById("recent-list");
+    const clearBtn = document.getElementById("clear-recent-btn");
+    let items = [];
+    try {
+      items = JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]");
+    } catch (_) {
+      items = [];
+    }
+    if (!Array.isArray(items) || !items.length) {
+      section.hidden = true;
+      return;
+    }
+    list.innerHTML = "";
+    items.slice(0, 6).forEach(function (item) {
+      if (!item || !item.id) return;
+      const li = document.createElement("li");
+      li.className = "recent-item";
+
+      const link = document.createElement("a");
+      link.href = "/evaluations/" + encodeURIComponent(item.id);
+      link.textContent = "Работа №" + item.id + (item.title ? " · " + item.title : "");
+
+      const badge = document.createElement("span");
+      const rawStatus = item.status || "pending";
+      const status = Object.prototype.hasOwnProperty.call(STATUS_LABELS, rawStatus) ? rawStatus : "pending";
+      badge.className = "status-badge status-badge--" + status;
+      badge.textContent = STATUS_LABELS[status];
+
+      li.appendChild(link);
+      li.appendChild(badge);
+      list.appendChild(li);
+    });
+    section.hidden = !list.children.length;
+
+    clearBtn.onclick = function () {
+      try { localStorage.removeItem(STORAGE_KEY); } catch (_) {}
+      section.hidden = true;
+      list.innerHTML = "";
+    };
+  }
+
+  updateByteCounter();
+  updateFileState();
+  renderRecent();
+})();
+</script>
 {% endblock %}

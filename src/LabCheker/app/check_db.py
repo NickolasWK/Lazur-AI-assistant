@@ -1,38 +1,34 @@
 import sqlite3
-from pathlib import Path
 
-PROJECT_DIR = Path(__file__).resolve().parent.parent
+from app.database.session import DB_PATH
 
-databases = [
-    PROJECT_DIR / "labchecker.db",
-    PROJECT_DIR / "skeleton" / "data" / "demo.db"
-]
 
-for db_path in databases:
+def main():
     print(f"\n{'=' * 50}")
-    print(f"БАЗА: {db_path}")
+    print(f"БАЗА: {DB_PATH}")
 
-    if not db_path.exists():
+    if not DB_PATH.exists():
         print("Файл не найден")
-        continue
+        return
 
-    connection = sqlite3.connect(db_path)
+    with sqlite3.connect(DB_PATH) as connection:
+        tables = connection.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name"
+        ).fetchall()
 
-    tables = connection.execute(
-        "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name"
-    ).fetchall()
+        print("ТАБЛИЦЫ:")
+        for table in tables:
+            print(" -", table[0])
 
-    print("ТАБЛИЦЫ:")
-    for table in tables:
-        print(" -", table[0])
+        for table in ["criteria", "student_works", "evaluations", "evaluation_results"]:
+            if any(t[0] == table for t in tables):
+                keys = connection.execute(
+                    f"PRAGMA foreign_key_list({table})"
+                ).fetchall()
+                print(f"\nВнешние ключи {table}:")
+                for key in keys:
+                    print(" ", key)
 
-    for table in ["criteria", "student_works", "evaluations", "evaluation_results"]:
-        if any(t[0] == table for t in tables):
-            keys = connection.execute(
-                f"PRAGMA foreign_key_list({table})"
-            ).fetchall()
-            print(f"\nВнешние ключи {table}:")
-            for key in keys:
-                print(" ", key)
 
-    connection.close()
+if __name__ == "__main__":
+    main()

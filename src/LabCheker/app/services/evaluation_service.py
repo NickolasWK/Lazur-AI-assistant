@@ -1,14 +1,50 @@
-from app.models.evaluation_result import EvaluationResult
 import json
+import logging
+import os
 
-from sqlalchemy import select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.lab import Lab
 from app.models.criterion import Criterion
-from app.models.student_work import StudentWork
 from app.models.evaluation import Evaluation
+from app.models.evaluation_result import EvaluationResult
+from app.models.lab import Lab
+from app.models.student_work import StudentWork
 from app.schemas.evaluation import EvaluationCreate
+from app.services.catalog import get_lab_criteria
+from app.workers.evaluation_worker import notify_new_evaluation
+
+
+logger = logging.getLogger(__name__)
+
+
+def _parse_max_queue() -> int:
+    raw = os.getenv("LAZUR_MAX_QUEUE_SIZE", "200")
+    try:
+        value = int(raw)
+        if value > 0:
+            return value
+    except ValueError:
+        pass
+    return 200
+
+
+MAX_PENDING_QUEUE = _parse_max_queue()
+
+
+class QueueFullError(Exception):
+    """Очередь проверок временно заполнена."""
+
+
+def _safe_load_json(raw: str | None) -> dict | None:
+    if not raw:
+        return None
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError:
+        logger.warning("Corrupted result_json in database")
+        return None
+    return parsed if isinstance(parsed, dict) else None
 
 
 async def create_evaluation(
@@ -17,6 +53,19 @@ async def create_evaluation(
     *,
     lab: Lab | None = None,
 ) -> Evaluation:
+    active_count = await session.scalar(
+        select(func.count()).select_from(Evaluation).where(
+            Evaluation.status.in_(("pending", "processing"))
+        )
+    )
+    if (active_count or 0) >= MAX_PENDING_QUEUE:
+        raise QueueFullError("Очередь проверок заполнена. Попробуйте отправить работу позже.")
+
+    if lab is not None and lab.catalog_id:
+        criteria_markdown = await get_lab_criteria(session, lab)
+    else:
+        criteria_markdown = data.criteria_markdown or ""
+
     # Старые клиенты API передают свои критерии.
     if lab is None:
         lab = await session.scalar(
@@ -26,12 +75,12 @@ async def create_evaluation(
             lab = Lab(title="Лабораторная работа")
             session.add(lab)
             await session.flush()
-        session.add(Criterion(
-            lab_id=lab.id,
-            title="Критерии проверки",
-            description=data.criteria_markdown,
-            position=1,
-        ))
+            session.add(Criterion(
+                lab_id=lab.id,
+                title="Пользовательские критерии",
+                description="Критерии передаются в запросе API",
+                position=1,
+            ))
 
     # Сохраняем исходный код студента
     student_work = StudentWork(
@@ -44,7 +93,7 @@ async def create_evaluation(
     # Создаём проверку
     evaluation = Evaluation(
         student_work_id=student_work.id,
-        criteria_markdown=data.criteria_markdown,
+        criteria_markdown=criteria_markdown,
         source_code=data.source_code,
         status="pending"
     )
@@ -53,6 +102,7 @@ async def create_evaluation(
 
     await session.commit()
     await session.refresh(evaluation)
+    notify_new_evaluation()
 
     return evaluation
 
@@ -70,6 +120,41 @@ async def get_evaluation(
 
     return result.scalar_one_or_none()
 
+
+async def get_evaluation_lab(
+    session: AsyncSession,
+    evaluation: Evaluation,
+) -> Lab | None:
+    if evaluation.student_work_id is None:
+        return None
+    return await session.scalar(
+        select(Lab)
+        .join(StudentWork, StudentWork.lab_id == Lab.id)
+        .where(StudentWork.id == evaluation.student_work_id)
+    )
+
+
+async def get_queue_position(
+    session: AsyncSession,
+    evaluation: Evaluation,
+) -> int | None:
+    if evaluation.status == "processing":
+        return 0
+    if evaluation.status != "pending":
+        return None
+    ahead = await session.scalar(
+        select(func.count()).select_from(Evaluation).where(
+            Evaluation.status == "pending",
+            or_(
+                Evaluation.created_at < evaluation.created_at,
+                and_(
+                    Evaluation.created_at == evaluation.created_at,
+                    Evaluation.id < evaluation.id,
+                ),
+            ),
+        )
+    )
+    return (ahead or 0) + 1
 
 
 async def get_evaluation_result(
@@ -92,23 +177,13 @@ async def get_evaluation_result(
     )
 
     if stored_result is not None:
-        result_json = (
-            json.loads(stored_result.result_json)
-            if stored_result.result_json
-            else None
-        )
-
+        result_json = _safe_load_json(stored_result.result_json)
         feedback = stored_result.feedback_markdown
         error = stored_result.error_message
 
     else:
         # Совместимость со старыми записями
-        result_json = (
-            json.loads(evaluation.result_json)
-            if evaluation.result_json
-            else None
-        )
-
+        result_json = _safe_load_json(evaluation.result_json)
         feedback = evaluation.feedback_markdown
         error = evaluation.error_message
 

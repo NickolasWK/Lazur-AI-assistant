@@ -1,4 +1,5 @@
 
+from datetime import datetime, timezone
 import os
 from pathlib import Path
 
@@ -12,6 +13,11 @@ from sqlalchemy.ext.asyncio import (
 from sqlalchemy.orm import DeclarativeBase
 
 
+def utc_now() -> datetime:
+    """Возвращает текущее время в UTC без tzinfo для совместимости с SQLite DATETIME."""
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
 DEFAULT_DB_PATH = Path(__file__).resolve().parents[2] / "labchecker.db"
 DB_PATH = Path(os.getenv("LAZUR_DB_PATH", str(DEFAULT_DB_PATH))).resolve()
 DATABASE_URL = f"sqlite+aiosqlite:///{DB_PATH.as_posix()}"
@@ -21,13 +27,19 @@ class Base(DeclarativeBase):
     pass
 
 
-engine = create_async_engine(DATABASE_URL, echo=False)
+engine = create_async_engine(
+    DATABASE_URL,
+    echo=False,
+    connect_args={"timeout": 15},
+)
 
 
 @event.listens_for(engine.sync_engine, "connect")
 def enable_foreign_keys(connection, record):
     cursor = connection.cursor()
     cursor.execute("PRAGMA foreign_keys=ON")
+    cursor.execute("PRAGMA busy_timeout=15000")
+    cursor.execute("PRAGMA synchronous=NORMAL")
     cursor.close()
 
 
@@ -54,6 +66,7 @@ async def init_db():
     )
 
     async with engine.begin() as connection:
+        await connection.exec_driver_sql("PRAGMA journal_mode=WAL")
         # Создаём отсутствующие таблицы
         await connection.run_sync(Base.metadata.create_all)
 
