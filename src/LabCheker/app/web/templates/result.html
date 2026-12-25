@@ -1,277 +1,149 @@
 {% extends "base.html" %}
 {% set waiting = evaluation.status in ['pending', 'processing'] %}
-{% block title %}Работа №{{ evaluation.id }} · Lazur{% endblock %}
-{% block head %}
-{% if waiting %}<noscript><meta http-equiv="refresh" content="2"></noscript>{% endif %}
-{% endblock %}
-{% block content %}
-<h1>Работа №{{ evaluation.id }}</h1>
-{% if lab and lab.title %}
-<p class="page-meta">{{ lab.title }}</p>
-{% endif %}
-
 {% set labels = {'pending': 'В очереди', 'processing': 'Обрабатывается', 'completed': 'Готово', 'failed': 'Ошибка'} %}
 {% set criterion_labels = {'completed': 'Выполнено', 'not_completed': 'Не выполнено', 'partial': 'Частично выполнено', 'no_data': 'Недостаточно данных', 'error': 'Ошибка проверки'} %}
 
-<p class="intro status-line">
-  Статус:
-  <strong id="eval-status-badge" class="status-badge status-badge--{{ evaluation.status }}" role="status">
-    {{ labels.get(evaluation.status, evaluation.status) }}
-  </strong>
-</p>
+{% block title %}Работа №{{ evaluation.id }} - Lazur{% endblock %}
+{% block head %}
+{% if waiting %}<noscript><meta http-equiv="refresh" content="2"></noscript>{% endif %}
+{% endblock %}
 
-{% if waiting %}
-<section class="card waiting-card">
-  <div class="waiting-header">
-    <span class="spinner" aria-hidden="true"></span>
-    <div>
-      <h2>Работа принята</h2>
-      <p id="eval-queue-text" class="hint waiting-queue-text">
-        {% if evaluation.status == 'processing' %}
-          Модель анализирует код…
-        {% elif queue_position is not none %}
-          Позиция в очереди: {{ queue_position }}
-        {% else %}
-          Ожидает обработки…
-        {% endif %}
-      </p>
-    </div>
-  </div>
-  <p class="waiting-sub">
-    Ожидайте результат — страница обновится автоматически, как только проверка завершится.
-    <span id="eval-elapsed" class="elapsed-time" aria-live="off"></span>
+{% block content %}
+<div id="eval-root"
+     data-eval-id="{{ evaluation.id }}"
+     data-status="{{ evaluation.status }}"
+     data-lab-title="{{ lab.title if lab else '' }}">
+  <h1>Работа №{{ evaluation.id }}</h1>
+  {% if lab and lab.title %}
+  <p class="lab-title">{{ lab.title }}</p>
+  {% endif %}
+
+  <p class="status-row">
+    Статус:
+    <strong id="eval-status-badge" class="badge badge-{{ evaluation.status }}" role="status">
+      {{ labels.get(evaluation.status, evaluation.status) }}
+    </strong>
   </p>
-  <p id="poll-warning" class="hint" hidden>Временная ошибка связи с сервером. Повторяем проверку статуса…</p>
-  <a class="button-inline" href="/evaluations/{{ evaluation.id }}">Обновить сейчас</a>
-</section>
-{% elif evaluation.status == 'failed' %}
-<div class="error" role="alert">{{ result.error_message or 'Не удалось обработать работу.' }}</div>
-{% elif result.result_json %}
-{% set stats = namespace(completed=0, partial=0, not_completed=0, no_data=0, error=0, total=result.result_json.criteria | length) %}
-{% for item in result.result_json.criteria %}
-  {% if item.status == 'completed' %}{% set stats.completed = stats.completed + 1 %}
-  {% elif item.status == 'partial' %}{% set stats.partial = stats.partial + 1 %}
-  {% elif item.status == 'not_completed' %}{% set stats.not_completed = stats.not_completed + 1 %}
-  {% elif item.status == 'error' %}{% set stats.error = stats.error + 1 %}
-  {% else %}{% set stats.no_data = stats.no_data + 1 %}
+
+  {% if waiting %}
+  <section class="card">
+    <div class="waiting-head">
+      <span class="spinner" aria-hidden="true"></span>
+      <div>
+        <h2>Работа принята</h2>
+        <p id="eval-queue-text" class="hint">
+          {% if evaluation.status == 'processing' %}
+            Модель анализирует код...
+          {% elif queue_position is not none %}
+            Позиция в очереди: {{ queue_position }}
+          {% else %}
+            Ожидает обработки...
+          {% endif %}
+        </p>
+      </div>
+    </div>
+    <p class="waiting-note">
+      Страница обновится автоматически после завершения проверки.
+      <span id="eval-elapsed" class="elapsed"></span>
+    </p>
+    <p id="poll-warning" class="hint" hidden>Нет ответа от сервера, повторяем запрос...</p>
+    <a class="btn-sm" href="/evaluations/{{ evaluation.id }}">Обновить сейчас</a>
+  </section>
+  {% elif evaluation.status == 'failed' %}
+  <div class="alert" role="alert">{{ result.error_message or 'Не удалось обработать работу.' }}</div>
+  {% elif result.result_json %}
+  {% set stats = namespace(completed=0, partial=0, not_completed=0, no_data=0, error=0, total=result.result_json.criteria | length) %}
+  {% for item in result.result_json.criteria %}
+    {% if item.status == 'completed' %}{% set stats.completed = stats.completed + 1 %}
+    {% elif item.status == 'partial' %}{% set stats.partial = stats.partial + 1 %}
+    {% elif item.status == 'not_completed' %}{% set stats.not_completed = stats.not_completed + 1 %}
+    {% elif item.status == 'error' %}{% set stats.error = stats.error + 1 %}
+    {% else %}{% set stats.no_data = stats.no_data + 1 %}
+    {% endif %}
+  {% endfor %}
+
+  <section class="card">
+    <div class="row-between">
+      <h2>Результат</h2>
+      <div class="btn-group">
+        <button id="copy-md-btn" type="button" class="btn-sm">Скопировать отчёт</button>
+        <button id="download-md-btn" type="button" class="btn-sm">Скачать .md</button>
+      </div>
+    </div>
+
+    {% if stats.total > 0 %}
+    <div class="summary">
+      <div class="summary-badges">
+        <span class="badge badge-completed">Выполнено: {{ stats.completed }} / {{ stats.total }}</span>
+        {% if stats.partial %}<span class="badge badge-partial">Частично: {{ stats.partial }}</span>{% endif %}
+        {% if stats.not_completed %}<span class="badge badge-not_completed">Не выполнено: {{ stats.not_completed }}</span>{% endif %}
+        {% if stats.no_data %}<span class="badge badge-no_data">Нет данных: {{ stats.no_data }}</span>{% endif %}
+        {% if stats.error %}<span class="badge badge-error">Ошибка: {{ stats.error }}</span>{% endif %}
+      </div>
+      <div class="bar" aria-hidden="true">
+        {% if stats.completed %}<span class="bar-seg bar-completed" style="width: {{ (stats.completed / stats.total * 100) | round(2) }}%"></span>{% endif %}
+        {% if stats.partial %}<span class="bar-seg bar-partial" style="width: {{ (stats.partial / stats.total * 100) | round(2) }}%"></span>{% endif %}
+        {% if stats.not_completed %}<span class="bar-seg bar-not_completed" style="width: {{ (stats.not_completed / stats.total * 100) | round(2) }}%"></span>{% endif %}
+        {% if stats.no_data %}<span class="bar-seg bar-no_data" style="width: {{ (stats.no_data / stats.total * 100) | round(2) }}%"></span>{% endif %}
+        {% if stats.error %}<span class="bar-seg bar-error" style="width: {{ (stats.error / stats.total * 100) | round(2) }}%"></span>{% endif %}
+      </div>
+    </div>
+    {% endif %}
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Критерий</th>
+            <th>Результат</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for item in result.result_json.criteria %}
+          {% set item_status = item.status if item.status in criterion_labels else 'no_data' %}
+          <tr>
+            <td>{{ item.criterion }}</td>
+            <td>
+              <span class="badge badge-{{ item_status }}">{{ criterion_labels.get(item.status, 'Недостаточно данных') }}</span>
+              <p class="hint">{{ item.explanation }}</p>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+
+    <details>
+      <summary>Ответ в JSON</summary>
+      <pre>{{ result.result_json | tojson(indent=2) }}</pre>
+    </details>
+    <details>
+      <summary>Отчёт в Markdown</summary>
+      <pre id="feedback-markdown">{{ result.feedback_markdown }}</pre>
+    </details>
+  </section>
+  {% else %}
+  <p>Результат проверки отсутствует.</p>
   {% endif %}
-{% endfor %}
 
-<section class="card report">
-  <div class="report-header">
-    <h2>Результат</h2>
-    <div class="report-actions">
-      <button id="copy-md-btn" type="button" class="button-inline">Скопировать отчёт</button>
-      <button id="download-md-btn" type="button" class="button-inline">Скачать .md</button>
+  <details class="card">
+    <summary>Отправленные данные</summary>
+    <h2>Критерии</h2>
+    <pre>{{ evaluation.criteria_markdown }}</pre>
+    <div class="row-between code-head">
+      <h2>Код работы</h2>
+      <button id="copy-code-btn" type="button" class="btn-sm">Скопировать код</button>
     </div>
-  </div>
-
-  {% if stats.total > 0 %}
-  <div class="summary-bar" aria-label="Сводка по критериям">
-    <div class="summary-pills">
-      <span class="pill pill--completed">Выполнено: {{ stats.completed }} / {{ stats.total }}</span>
-      {% if stats.partial %}<span class="pill pill--partial">Частично: {{ stats.partial }}</span>{% endif %}
-      {% if stats.not_completed %}<span class="pill pill--not_completed">Не выполнено: {{ stats.not_completed }}</span>{% endif %}
-      {% if stats.no_data %}<span class="pill pill--no_data">Нет данных: {{ stats.no_data }}</span>{% endif %}
-      {% if stats.error %}<span class="pill pill--error">Ошибка: {{ stats.error }}</span>{% endif %}
-    </div>
-    <div class="progress-track" aria-hidden="true">
-      {% if stats.completed %}<span class="progress-seg progress-seg--completed" style="width: {{ (stats.completed / stats.total * 100) | round(2) }}%"></span>{% endif %}
-      {% if stats.partial %}<span class="progress-seg progress-seg--partial" style="width: {{ (stats.partial / stats.total * 100) | round(2) }}%"></span>{% endif %}
-      {% if stats.not_completed %}<span class="progress-seg progress-seg--not_completed" style="width: {{ (stats.not_completed / stats.total * 100) | round(2) }}%"></span>{% endif %}
-      {% if stats.no_data %}<span class="progress-seg progress-seg--no_data" style="width: {{ (stats.no_data / stats.total * 100) | round(2) }}%"></span>{% endif %}
-      {% if stats.error %}<span class="progress-seg progress-seg--error" style="width: {{ (stats.error / stats.total * 100) | round(2) }}%"></span>{% endif %}
-    </div>
-  </div>
-  {% endif %}
-
-  <div class="table-scroll">
-    <table id="criteria-table">
-      <thead>
-        <tr>
-          <th>Критерий</th>
-          <th>Результат</th>
-        </tr>
-      </thead>
-      <tbody>
-        {% for item in result.result_json.criteria %}
-        {% set item_status = item.status if item.status in criterion_labels else 'no_data' %}
-        <tr data-status="{{ item_status }}">
-          <td class="criterion-name">{{ item.criterion }}</td>
-          <td>
-            <span class="pill pill--{{ item_status }}">{{ criterion_labels.get(item.status, 'Недостаточно данных') }}</span>
-            <p class="hint">{{ item.explanation }}</p>
-          </td>
-        </tr>
-        {% endfor %}
-      </tbody>
-    </table>
-  </div>
-
-  <details>
-    <summary>Ответ в JSON</summary>
-    <pre>{{ result.result_json | tojson(indent=2) }}</pre>
+    <pre id="submitted-code">{{ evaluation.source_code }}</pre>
   </details>
-  <details>
-    <summary>Отчёт в Markdown</summary>
-    <pre id="feedback-markdown">{{ result.feedback_markdown }}</pre>
-  </details>
-</section>
-{% else %}
-<p>Результат проверки отсутствует.</p>
-{% endif %}
 
-<details class="card">
-  <summary>Отправленные данные</summary>
-  <h2>Критерии</h2>
-  <pre>{{ evaluation.criteria_markdown }}</pre>
-  <div class="code-section-header">
-    <h2>Код работы</h2>
-    <button id="copy-code-btn" type="button" class="button-inline">Скопировать код</button>
+  <div class="actions">
+    <a class="btn" href="{% if lab and lab.catalog_id %}/?assignment={{ lab.catalog_id }}{% else %}/{% endif %}">Отправить ещё одну работу</a>
+    <a class="btn btn-secondary" href="/api/evaluations/{{ evaluation.id }}/result">Открыть результат API</a>
   </div>
-  <pre id="submitted-code">{{ evaluation.source_code }}</pre>
-</details>
-
-<div class="submit-row">
-  <a class="button" href="{% if lab and lab.catalog_id %}/?assignment={{ lab.catalog_id }}{% else %}/{% endif %}">Отправить ещё одну работу</a>
-  <a class="button button--secondary" href="/api/evaluations/{{ evaluation.id }}/result">Открыть результат API</a>
 </div>
 {% endblock %}
 
 {% block scripts %}
-<script>
-(function () {
-  const EVALUATION_ID = {{ evaluation.id | tojson }};
-  const INITIAL_STATUS = {{ evaluation.status | tojson }};
-  const LAB_TITLE = {{ (lab.title if lab else "") | tojson }};
-  const STORAGE_KEY = "lazur_recent_evaluations";
-  const STATUS_LABELS = {
-    pending: "В очереди",
-    processing: "Обрабатывается",
-    completed: "Готово",
-    failed: "Ошибка"
-  };
-
-  function saveRecentStatus(status) {
-    try {
-      const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]");
-      const items = Array.isArray(raw) ? raw.filter(function (x) { return x && x.id !== EVALUATION_ID; }) : [];
-      items.unshift({
-        id: EVALUATION_ID,
-        title: LAB_TITLE,
-        status: status
-      });
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(items.slice(0, 8)));
-    } catch (_) {}
-  }
-
-  saveRecentStatus(INITIAL_STATUS);
-
-  if (INITIAL_STATUS === "pending" || INITIAL_STATUS === "processing") {
-    const statusBadge = document.getElementById("eval-status-badge");
-    const queueText = document.getElementById("eval-queue-text");
-    const elapsedEl = document.getElementById("eval-elapsed");
-    const warningEl = document.getElementById("poll-warning");
-    const startedAt = Date.now();
-    let pollDelay = 1500;
-    let stopped = false;
-
-    function updateElapsed() {
-      if (!elapsedEl) return;
-      const totalSec = Math.floor((Date.now() - startedAt) / 1000);
-      const mins = Math.floor(totalSec / 60);
-      const secs = totalSec % 60;
-      elapsedEl.textContent = "Прошло: " + mins + ":" + (secs < 10 ? "0" : "") + secs;
-    }
-
-    updateElapsed();
-    const timerId = window.setInterval(updateElapsed, 1000);
-
-    async function pollStatus() {
-      if (stopped) return;
-      try {
-        const resp = await fetch("/api/evaluations/" + EVALUATION_ID, {
-          headers: { "Accept": "application/json" },
-          cache: "no-store"
-        });
-        if (!resp.ok) throw new Error("HTTP " + resp.status);
-        const data = await resp.json();
-        if (warningEl) warningEl.hidden = true;
-        pollDelay = 1500;
-
-        if (statusBadge && data.status) {
-          statusBadge.textContent = STATUS_LABELS[data.status] || data.status;
-          statusBadge.className = "status-badge status-badge--" + data.status;
-        }
-        saveRecentStatus(data.status);
-
-        if (data.status === "completed" || data.status === "failed") {
-          stopped = true;
-          window.clearInterval(timerId);
-          window.location.reload();
-          return;
-        }
-
-        if (queueText) {
-          if (data.status === "processing") {
-            queueText.textContent = "Модель анализирует код…";
-          } else if (typeof data.queue_position === "number") {
-            queueText.textContent = "Позиция в очереди: " + data.queue_position;
-          } else {
-            queueText.textContent = "Ожидает обработки…";
-          }
-        }
-      } catch (_) {
-        if (warningEl) warningEl.hidden = false;
-        pollDelay = 3000;
-      }
-      if (!stopped) window.setTimeout(pollStatus, pollDelay);
-    }
-
-    window.setTimeout(pollStatus, pollDelay);
-  }
-
-  function bindCopy(buttonId, sourceId, defaultText) {
-    const btn = document.getElementById(buttonId);
-    const source = document.getElementById(sourceId);
-    if (!btn || !source) return;
-    btn.addEventListener("click", async function () {
-      const text = source.textContent || "";
-      try {
-        if (navigator.clipboard && navigator.clipboard.writeText) {
-          await navigator.clipboard.writeText(text);
-        } else {
-          const area = document.createElement("textarea");
-          area.value = text;
-          document.body.appendChild(area);
-          area.select();
-          document.execCommand("copy");
-          document.body.removeChild(area);
-        }
-        btn.textContent = "Скопировано";
-        window.setTimeout(function () { btn.textContent = defaultText; }, 1800);
-      } catch (_) {}
-    });
-  }
-
-  bindCopy("copy-md-btn", "feedback-markdown", "Скопировать отчёт");
-  bindCopy("copy-code-btn", "submitted-code", "Скопировать код");
-
-  const downloadBtn = document.getElementById("download-md-btn");
-  const mdSource = document.getElementById("feedback-markdown");
-  if (downloadBtn && mdSource) {
-    downloadBtn.addEventListener("click", function () {
-      const blob = new Blob([mdSource.textContent || ""], { type: "text/markdown;charset=utf-8" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = "lazur-evaluation-" + EVALUATION_ID + ".md";
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
-    });
-  }
-})();
-</script>
+<script src="{{ url_for('static', path='/result.js') }}?v=1"></script>
 {% endblock %}
