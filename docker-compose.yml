@@ -1,11 +1,6 @@
-name: lazur
-
 services:
   lazur:
-    build:
-      context: .
-      dockerfile: Dockerfile
-    container_name: lazur-app
+    build: .
     restart: unless-stopped
     ports:
       - "127.0.0.1:${LAZUR_PORT:-8000}:8000"
@@ -23,17 +18,9 @@ services:
       - lazur_data:/data
     security_opt:
       - no-new-privileges:true
-    networks:
-      - lazur_net
-    logging:
-      driver: json-file
-      options:
-        max-size: "10m"
-        max-file: "3"
 
   ollama:
     image: ollama/ollama:latest
-    container_name: lazur-ollama
     profiles: ["ollama"]
     restart: unless-stopped
     ports:
@@ -46,14 +33,7 @@ services:
       timeout: 5s
       retries: 10
       start_period: 10s
-    networks:
-      - lazur_net
-    logging:
-      driver: json-file
-      options:
-        max-size: "10m"
-        max-file: "3"
-    # Раскомментируйте на хосте с NVIDIA Container Toolkit для ускорения GPU:
+    # Для GPU с NVIDIA Container Toolkit раскомментируйте deploy.resources.reservations.devices
     # deploy:
     #   resources:
     #     reservations:
@@ -64,7 +44,6 @@ services:
 
   ollama-pull:
     image: ollama/ollama:latest
-    container_name: lazur-ollama-pull
     profiles: ["ollama"]
     depends_on:
       ollama:
@@ -73,13 +52,7 @@ services:
       OLLAMA_HOST: http://ollama:11434
     entrypoint: ["/bin/sh", "-c", "ollama pull ${LAZUR_OLLAMA_MODEL:-gemma4:e4b}"]
     restart: "no"
-    networks:
-      - lazur_net
 
 volumes:
   lazur_data:
   ollama_models:
-
-networks:
-  lazur_net:
-    driver: bridge

@@ -2,6 +2,12 @@
 
 Ассистент для обратной связи по лабораторным работам. Веб-интерфейс и API используют общую SQLite и один воркер проверки.
 
+## Документация и аналитика
+
+Ссылка на артефакты аналитика (изучение конкурентов, карта стейкхолдеров и прочее): 
+* Google диск: https://drive.google.com/drive/folders/1AqSCg6tvRKSjL7Ro0W1dyWGJGApDTmaN?usp=drive_link
+* Yandex диск: https://disk.yandex.ru/d/NXGCviElYyTj4w (не поодерживается доступ без авторизации, могут быть сбои в инфраструктуре Яндекс Облака)
+
 ## Запуск
 
 1. Установите Python 3.10+ и запустите [Ollama](https://ollama.com/download).
@@ -36,5 +42,3 @@ python -m venv .venv
    docker compose --profile ollama up -d --build
    ```
    Остановка: `docker compose down` (добавьте `--profile ollama`, если запускали с контейнером Ollama). Данные сохраняются в томах `lazur_data` и `ollama_models`.
-
-Подробные инструкции по локальному запуску, проверке работоспособности и тестированию многопользовательского ввода в двух браузерах см. в [docs/LOCAL_LAUNCH_AND_TESTING.md](docs/LOCAL_LAUNCH_AND_TESTING.md).
